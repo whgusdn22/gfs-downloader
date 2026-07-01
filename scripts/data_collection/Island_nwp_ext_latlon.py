@@ -6,27 +6,22 @@ It uses the xarray library to process the data and typer library
 to handle command-line arguments.
 """
 
-# Import the required libraries.
-import os
 import tempfile
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Optional
 
 import time
 import httpx
 import typer
 from typing import List
 import xarray as xr
-from dotenv import load_dotenv
 from tqdm import tqdm
 import cfgrib
 
 # import ecmwflibs
 
-# Load environment variables from a .env file using load_dotenv().
-load_dotenv()
+GFS_BASE_URL = "https://osdf-director.osg-htc.org/ncar/gdex/d084001"
 
 
 def create_ds(path: Path, date: datetime, fc: int) -> xr.Dataset:
@@ -248,36 +243,47 @@ def download_file(url: str, headers: dict = None, cookies: httpx.Cookies = None)
     to a temporary location while displaying a progress bar using tqdm.
     """
     with tempfile.NamedTemporaryFile(delete=False) as file:
-        num_of_retries = 200
-        retry_wait = 10
-        for i in range(num_of_retries):
-            try:
-                with httpx.stream("GET", url, headers=headers, cookies=cookies, timeout=30) as res:
-                    total = int(res.headers["Content-Length"])
+        file_path = file.name
+
+    num_of_retries = 5
+    retry_wait = 10
+    for i in range(num_of_retries):
+        try:
+            with open(file_path, "wb") as file:
+                with httpx.stream(
+                    "GET",
+                    url,
+                    headers=headers,
+                    cookies=cookies,
+                    timeout=30,
+                    follow_redirects=True,
+                ) as res:
+                    res.raise_for_status()
+                    content_length = res.headers.get("Content-Length")
+                    total = int(content_length) if content_length else None
                     with tqdm(total=total, unit_scale=True, unit_divisor=1024, unit="B") as progress:
-                        num_bytes_downloaded = res.num_bytes_downloaded
                         for chunk in res.iter_bytes():
                             file.write(chunk)
-                            progress.update(res.num_bytes_downloaded - num_bytes_downloaded)
-                            num_bytes_downloaded = res.num_bytes_downloaded
-                break
-            except httpx.TimeoutException:
-                if i == num_of_retries - 1:
-                    raise
-                print(f"Timeout, retrying in {retry_wait} seconds...")
-                time.sleep(retry_wait)
-                retry_wait *= 2
-    return file.name
+                            progress.update(len(chunk))
+            return file_path
+        except httpx.HTTPError:
+            if i == num_of_retries - 1:
+                Path(file_path).unlink(missing_ok=True)
+                raise
+            print(f"Download failed, retrying in {retry_wait} seconds...")
+            time.sleep(retry_wait)
+            retry_wait = min(retry_wait * 2, 300)
+
+    return file_path
 
 def build_url(date: datetime, fc: int) -> str:
     """
     build_url function: Generate a URL for the GFS dataset
-    based on a given datetime and forecast hour. The dataset
-    is hosted on UCAR's RDA (Research Data Archive) server.
+    based on a given datetime and forecast hour. The dataset is
+    served through the GDEX Open Science Data Federation endpoint.
     """
-    base_url = "https://rda.ucar.edu/data/ds084.1"
     ymd = date.strftime("%Y%m%d")
-    return f"{base_url}/{date.year}/{ymd}/gfs.0p25.{ymd}{date.hour:02d}.f{fc:03d}.grib2"
+    return f"{GFS_BASE_URL}/{date.year}/{ymd}/gfs.0p25.{ymd}{date.hour:02d}.f{fc:03d}.grib2"
 
 
 def extract_latlong(
@@ -301,28 +307,10 @@ def extract_latlong(
 class UcarDownload:
 
     """
-    UcarDownload class: Handle authentication and downloading of
-    GFS data files from UCAR's RDA server. The __init__ method initializes
-    the object and obtains the authentication cookies. The auth method handles the
-    authentication process. The download_range method downloads GFS data files for a
-    specified range of dates and yields the date, forecast hour, and the downloaded file's path.
+    UcarDownload class: Download GFS data files from GDEX.
+    The download_range method downloads GFS data files for a specified range of
+    dates and yields the date, forecast hour, and the downloaded file's path.
     """
-
-    def __init__(self) -> None:
-        self.cookies = self.auth()
-
-    def auth(self) -> httpx.Cookies:
-        auth_url = "https://rda.ucar.edu/cgi-bin/login"
-        auth_data = {
-            "email": os.environ["UCAR_EMAIL"],
-            "passwd": os.environ["UCAR_PASS"],
-            "action": "login",
-        }
-
-        #the auth could also be the point of failure if the servers drops first as well
-        res = httpx.post(auth_url, data=auth_data)
-        assert res.status_code == 200
-        return res.cookies
 
     def download_range(
         self, start_date: datetime, end_date: datetime, steps: List[int]
@@ -337,9 +325,9 @@ class UcarDownload:
             for fc in steps:
                 url = build_url(date, fc)
                 try:
-                    file = Path(download_file(url, cookies=self.cookies))
+                    file = Path(download_file(url))
                     yield date, fc, file
-                except KeyError as e:
+                except (KeyError, httpx.HTTPError) as e:
                     print(f"Failed for {date=}, {fc=} with {e}")
             date += delta
 
@@ -363,6 +351,11 @@ def main(
     the temporary downloaded file.
     """
     steps_list = [int(step.strip()) for step in steps.split(",")] if steps else []
+    if not steps_list:
+        typer.echo("At least one forecast step is required, for example: --steps 0,3,6")
+        raise typer.Exit(code=1)
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
     missing_dates_info = []
 
 

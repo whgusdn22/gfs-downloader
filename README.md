@@ -1,24 +1,8 @@
 # gfs-downloader
 
-NCEP GFS 0.25 Degree Global Forecast Grids Historical Archive: https://rda.ucar.edu/datasets/ds084.1/
+NCEP GFS 0.25 Degree Global Forecast Grids Historical Archive: https://gdex.ucar.edu/datasets/d084001/
 
-Register and make an account here: https://rda.ucar.edu/login/
-
-Create a .env file with this in (make sure to name the file .env and leave it in the root directory):
-
-
-To create a .env file do:
-
-```
-nano .env
-```
-
-Then add your credentials to the file
-
-```
-UCAR_EMAIL = "INSERT_EMAIL"
-UCAR_PASS = "INESERT_PASSWORD"
-```
+GDEX HTTPS downloads are served through the Open Science Data Federation and do not require UCAR credentials for the direct file download workflow used by this script.
 
 ### Setting up the environment
 
@@ -40,12 +24,12 @@ To see download script inputs: `poetry run Island_nwp_ext_latlon.py --help`
 
 **Example [DEMO] (if using poetry):**
 
-`poetry run python Island_nwp_ext_latlon.py Start_Date End_Date Output_Path LATMIN LATMAX LONGMIN LONGMAX`
+`poetry run python Island_nwp_ext_latlon.py Start_Date End_Date Output_Path LATMIN LATMAX LONGMIN LONGMAX --steps 0,3,6`
 
 or (for normal venv)
 
 ```
-python Island_nwp_ext_latlon.py Start_Date End_Date Output_Path LATMIN LATMAX LONGMIN LONGMAX
+python Island_nwp_ext_latlon.py Start_Date End_Date Output_Path LATMIN LATMAX LONGMIN LONGMAX --steps 0,3,6
 ```
 
 Date format YYYY-MM-DD
@@ -54,14 +38,14 @@ Date format YYYY-MM-DD
 To keep operation running in the background use nohup (a nohup.out file will be created to keep a log):
 
 ```
-nohup python Island_nwp_ext_latlon.py Start_Date End_Date Output_Path LATMIN LATMAX LONGMIN LONGMAX &
+nohup python Island_nwp_ext_latlon.py Start_Date End_Date Output_Path LATMIN LATMAX LONGMIN LONGMAX --steps 0,3,6 &
 ```
 
 
 Set the location of the output log, this example will create the nwp_run_v1.log at the location where the command was executed:
 
 ```
-nohup python Island_nwp_ext_latlon.py Start_Date End_Date Output_Path LATMIN LATMAX LONGMIN LONGMAX >> nwp_run_v1.log 2>&1 &
+nohup python Island_nwp_ext_latlon.py Start_Date End_Date Output_Path LATMIN LATMAX LONGMIN LONGMAX --steps 0,3,6 >> nwp_run_v1.log 2>&1 &
 ```
 
 
@@ -135,5 +119,5 @@ Adjust depending on your file structure
 The {1} and {2} load in the start and end date of the script.
 
 ```
-echo "$date_chunks" | nohup parallel -j Num_Parallel --colsep ' ' 'python //gfs-downloader/scripts/data_collection/Island_nwp_ext_latlon.py {1} {2} //Output_Path/task_{#} LATMIN LATMAX LONGMIN LONGMAX' >> nwp_run_p1.log 2>&1 &
+echo "$date_chunks" | nohup parallel -j Num_Parallel --colsep ' ' 'python //gfs-downloader/scripts/data_collection/Island_nwp_ext_latlon.py {1} {2} //Output_Path/task_{#} LATMIN LATMAX LONGMIN LONGMAX --steps 0,3,6' >> nwp_run_p1.log 2>&1 &
 ```
